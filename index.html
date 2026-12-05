@@ -468,6 +468,25 @@ body {
             <button id="accountsNext" class="btn btn-secondary" onclick="loadAccounts(accountsPage + 1)" disabled>Next</button>
         </div>
     </section>
+    <section class="panel" style="margin-top:20px;">
+    <div class="panel-header">
+        <div>
+            <h2 class="panel-title">Gymetra Prime</h2>
+            <p class="panel-subtitle">
+                Purchases &amp; Subscriptions · Based on last recorded verification
+            </p>
+        </div>
+
+        <button class="btn btn-secondary"
+                onclick="loadPurchases()">
+            Refresh
+        </button>
+    </div>
+
+    <div id="purchasesSummary" class="notice"></div>
+    <div id="purchasesStatus" class="notice"></div>
+    <div id="purchasesList" class="list-scroll"></div>
+</section>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
@@ -895,7 +914,96 @@ async function loadAccounts(page = accountsPage) {
     accountsLoading = false;
   }
 }
+let purchasesRequest = 0;
 
+async function loadPurchases() {
+    const request = ++purchasesRequest;
+    const list = document.getElementById("purchasesList");
+    const summary = document.getElementById("purchasesSummary");
+    const status = document.getElementById("purchasesStatus");
+
+    list.replaceChildren();
+    summary.textContent = "";
+    status.textContent = "Loading subscriptions...";
+
+    try {
+        const { data, error } = await sb.rpc(
+            "gymetra_admin_purchases"
+        );
+
+        if (request !== purchasesRequest) return;
+        if (error) throw error;
+
+        summary.textContent =
+            `${data.total} subscriptions · ` +
+            `${data.active} active · ` +
+            `${data.expired} expired`;
+
+        status.textContent = "";
+
+        for (const purchase of data.purchases || []) {
+            const row = document.createElement("div");
+            row.className = "license-row";
+
+            row.innerHTML = `
+                <strong>
+                    ${escapeHtml(purchase.email || "No email")}
+                </strong>
+
+                <span class="status-pill ${
+                    purchase.status === "active"
+                    ? "status-active"
+                    : "status-expired"
+                }">
+                    ${escapeHtml(purchase.status)}
+                </span>
+
+                <div class="license-meta">
+                    Gymetra Prime Monthly
+                </div>
+
+                <div class="license-meta">
+                    Environment: ${escapeHtml(purchase.environment)}
+                </div>
+
+                <div class="license-meta">
+                    Expires: ${escapeHtml(
+                        formatDateHuman(purchase.expires_at)
+                    )}
+                </div>
+
+                <div class="license-meta">
+                    Last verified: ${escapeHtml(
+                        formatDateHuman(purchase.verified_at)
+                    )}
+                </div>
+
+                <div class="license-meta">
+                    Transaction: ${escapeHtml(
+                        purchase.transaction_id
+                    )}
+                </div>
+
+                <div class="license-meta">
+                    Original ID: ${escapeHtml(
+                        purchase.original_transaction_id
+                    )}
+                </div>
+            `;
+
+            list.appendChild(row);
+        }
+
+        if (!data.purchases?.length) {
+            status.textContent = "No subscriptions found.";
+        }
+
+    } catch (error) {
+        if (request !== purchasesRequest) return;
+        status.textContent =
+            error.message || "Failed to load subscriptions.";
+    }
+}
 async function authorizeAdmin() {
   const { error } = await sb.rpc('gymetra_admin_accounts', { page_number: 1 });
   return !error;
@@ -946,6 +1054,7 @@ async function login() {
     load();
     loadLicenses();
     loadAccounts(1);
+    loadPurchases();
 }
 
 async function checkConnection() {
@@ -1051,10 +1160,14 @@ async function deleteMeet(slug) {
 }
 
 async function logout() {
+    ++purchasesRequest;
     await sb.auth.signOut();
     sessionStorage.removeItem("gymetra_admin");
     document.getElementById("accountsList").replaceChildren();
     document.getElementById("accountsStatus").textContent = "";
+    document.getElementById("purchasesList").replaceChildren();
+    document.getElementById("purchasesSummary").textContent = "";
+    document.getElementById("purchasesStatus").textContent = "";
     document.getElementById("email").value = "";
     document.getElementById("password").value = "";
     showLogin();
@@ -1082,6 +1195,7 @@ sb.auth.getSession().then(async ({ data }) => {
         load();
         loadLicenses();
         loadAccounts(1);
+        loadPurchases();
     } else {
         showLogin();
     }
