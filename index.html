@@ -830,6 +830,32 @@ async function moderatePublication(button, rpc, parameters, question) {
   }
 }
 
+async function deleteAccount(button, account) {
+  if (moderationInFlight || accountsLoading || account.is_admin ||
+      !account.id || Number(account.meet_count) > 0) return;
+  const target = account.email || account.id;
+  if (window.prompt(`Permanently delete ${target}? This cannot be undone. Type DELETE to confirm.`) !== 'DELETE') return;
+
+  moderationInFlight = true;
+  button.disabled = true;
+  const status = document.getElementById('accountsStatus');
+  status.textContent = 'Deleting account...';
+  try {
+    const { error } = await sb.rpc('gymetra_admin_delete_account', {
+      account_id: account.id
+    });
+    if (error) throw error;
+    const refreshed = await loadAccounts(1);
+    if (!refreshed) status.textContent = 'Account deleted. Refresh the list.';
+    loadPurchases();
+  } catch (error) {
+    status.textContent = `Deletion not confirmed: ${error.message || 'Unknown error'}. Refresh to check.`;
+  } finally {
+    moderationInFlight = false;
+    button.disabled = false;
+  }
+}
+
 async function loadAccounts(page = accountsPage) {
   if (accountsLoading) return;
   accountsLoading = true;
@@ -870,6 +896,15 @@ async function loadAccounts(page = accountsPage) {
           account.publishing_blocked ? `Allow publishing for ${account.email}?` :
             `Block new publications and updates for ${account.email}? Existing public meets remain visible.`));
         card.append(block);
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn btn-danger';
+        remove.style.margin = '8px';
+        remove.textContent = 'Delete Account';
+        remove.disabled = Number(account.meet_count) > 0;
+        if (remove.disabled) remove.title = 'Account has publications';
+        remove.addEventListener('click', () => deleteAccount(remove, account));
+        card.append(remove);
       }
       if (account.publications?.length) {
         const label = document.createElement('div');
