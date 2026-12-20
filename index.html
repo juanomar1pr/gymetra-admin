@@ -1161,6 +1161,11 @@ function openMeet(slug) {
     window.open(`https://gymetra.net/meets/view.html?slug=${encodeURIComponent(slug)}`, "_blank");
 }
 async function deleteMeet(slug) {
+    const question = navigator.language.startsWith("es")
+        ? `¿Seguro que quieres eliminar la competencia "${slug}" y sus resultados publicados? Esta acción no se puede deshacer.`
+        : `Are you sure you want to delete the meet "${slug}" and its published results? This cannot be undone.`;
+    if (!window.confirm(question)) return;
+
     const {
         data: { session }
     } = await sb.auth.getSession();
