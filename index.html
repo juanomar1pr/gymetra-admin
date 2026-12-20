@@ -501,7 +501,53 @@ function showLogin() {
     document.getElementById("loginError").textContent = "";
 }
 
+const IDLE_MS = 15 * 60 * 1000;
+const ACTIVITY_KEY = "gymetra_admin_activity";
+let idleTimer = null;
+
+function remainingTime() {
+    const last = Number(localStorage.getItem(ACTIVITY_KEY));
+    const elapsed = Date.now() - last;
+    return last && elapsed >= 0 ? IDLE_MS - elapsed : 0;
+}
+
+function checkIdle(event) {
+    if (idleTimer === null) return;
+    const remaining = remainingTime();
+    if (remaining <= 0) {
+        event?.stopImmediatePropagation();
+        if (event?.cancelable) event.preventDefault();
+        logout(true);
+        return;
+    }
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(checkIdle, remaining);
+}
+
+function recordActivity(event) {
+    if (idleTimer === null || !event.isTrusted) return;
+    const left = remainingTime();
+    if (left <= 0) return checkIdle(event);
+    if (left <= IDLE_MS - 1000 || event.type !== "pointermove") {
+        localStorage.setItem(ACTIVITY_KEY, String(Date.now()));
+    }
+}
+
+for (const type of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "click"]) {
+    window.addEventListener(type, recordActivity, true);
+}
+window.addEventListener("focus", checkIdle);
+window.addEventListener("pageshow", checkIdle);
+document.addEventListener("visibilitychange", checkIdle);
+window.addEventListener("storage", event => {
+    if (event.key === ACTIVITY_KEY && !event.newValue && idleTimer !== null) {
+        lockPanel();
+    }
+});
+
 function showApp() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(checkIdle, remainingTime());
     document.getElementById("loginView").classList.add("hidden");
     document.getElementById("appView").classList.remove("hidden");
     document.getElementById("authBadge").classList.remove("hidden");
@@ -1084,6 +1130,7 @@ async function login() {
         errorEl.textContent = "Administrator access could not be verified.";
         return;
     }
+    localStorage.setItem(ACTIVITY_KEY, String(Date.now()));
     sessionStorage.setItem("gymetra_admin", "true");
     showApp();
     load();
@@ -1199,9 +1246,11 @@ async function deleteMeet(slug) {
     load();
 }
 
-async function logout() {
+function lockPanel() {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+    showLogin();
     ++purchasesRequest;
-    await sb.auth.signOut();
     sessionStorage.removeItem("gymetra_admin");
     document.getElementById("accountsList").replaceChildren();
     document.getElementById("accountsStatus").textContent = "";
@@ -1210,7 +1259,17 @@ async function logout() {
     document.getElementById("purchasesStatus").textContent = "";
     document.getElementById("email").value = "";
     document.getElementById("password").value = "";
-    showLogin();
+}
+
+async function logout(idle = false) {
+    lockPanel();
+    localStorage.removeItem(ACTIVITY_KEY);
+    const message = document.getElementById("loginError");
+    if (idle) message.textContent = navigator.language.startsWith("es")
+        ? "Sesión cerrada tras 15 minutos sin actividad."
+        : "Signed out after 15 minutes of inactivity.";
+    const { error } = await sb.auth.signOut(idle ? { scope: "local" } : undefined);
+    if (error) message.textContent = "Panel locked. Could not confirm sign-out with the server.";
 }
 
 function escapeHtml(value) {
@@ -1229,7 +1288,9 @@ function escapeJs(value) {
 }
 
 sb.auth.getSession().then(async ({ data }) => {
+    if (data.session && remainingTime() <= 0) return logout(true);
     if (data.session && await authorizeAdmin()) {
+        if (remainingTime() <= 0) return logout(true);
         sessionStorage.setItem("gymetra_admin", "true");
         showApp();
         load();
